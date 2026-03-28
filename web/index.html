@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gas Sensors Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/eventemitter2@6.4.9/lib/eventemitter2.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/roslib@1.3.0/build/roslib.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      background: #0f1923;
+      color: #e0e0e0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    header {
+      width: 100%;
+      padding: 24px;
+      text-align: center;
+      background: #1a2733;
+      border-bottom: 2px solid #2c3e50;
+    }
+    header h1 { font-size: 1.6rem; color: #00bcd4; }
+    #connection-status {
+      margin-top: 8px;
+      font-size: 0.85rem;
+      color: #e74c3c;
+    }
+    #connection-status.connected { color: #2ecc71; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 20px;
+      padding: 30px;
+      width: 100%;
+      max-width: 1100px;
+    }
+    .card {
+      background: #1a2733;
+      border-radius: 12px;
+      padding: 24px;
+      border: 1px solid #2c3e50;
+      transition: border-color 0.3s;
+    }
+    .card:hover { border-color: #00bcd4; }
+    .card h2 {
+      font-size: 0.95rem;
+      color: #7f8c8d;
+      margin-bottom: 6px;
+    }
+    .card .topic {
+      font-size: 0.75rem;
+      color: #546e7a;
+      font-family: monospace;
+      margin-bottom: 16px;
+    }
+    .card .value {
+      font-size: 2.8rem;
+      font-weight: 700;
+      color: #00e676;
+      text-align: center;
+      padding: 10px 0;
+    }
+    .card .value.warn  { color: #ffab00; }
+    .card .value.danger { color: #ff1744; }
+    .card .unit {
+      text-align: center;
+      font-size: 0.85rem;
+      color: #7f8c8d;
+    }
+    .card.status-card .value {
+      font-size: 1.6rem;
+      color: #00bcd4;
+      word-break: break-word;
+    }
+    footer {
+      margin-top: auto;
+      padding: 16px;
+      font-size: 0.75rem;
+      color: #546e7a;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Gas Sensors Dashboard</h1>
+    <div id="connection-status">Desconectado de rosbridge</div>
+  </header>
+
+  <div class="cards">
+    <div class="card" id="card-mq4">
+      <h2>MQ-4 (Metano)</h2>
+      <div class="topic">/gas/mq4</div>
+      <div class="value" id="val-mq4">--</div>
+      <div class="unit">ppm</div>
+    </div>
+    <div class="card" id="card-mq7">
+      <h2>MQ-7 (Mon&oacute;xido de Carbono)</h2>
+      <div class="topic">/gas/mq7</div>
+      <div class="value" id="val-mq7">--</div>
+      <div class="unit">ppm</div>
+    </div>
+    <div class="card" id="card-mq135">
+      <h2>MQ-135 (Calidad de Aire)</h2>
+      <div class="topic">/gas/mq135</div>
+      <div class="value" id="val-mq135">--</div>
+      <div class="unit">ppm</div>
+    </div>
+    <div class="card status-card" id="card-status">
+      <h2>Estado del Sistema</h2>
+      <div class="topic">/gas/status</div>
+      <div class="value" id="val-status">--</div>
+      <div class="unit"></div>
+    </div>
+  </div>
+
+  <footer>puente &middot; rosbridge dashboard</footer>
+
+  <script>
+    var statusEl = document.getElementById('connection-status');
+
+    // Connect to rosbridge websocket on same host, port 9090
+    var ros = new ROSLIB.Ros({ url: 'ws://' + location.hostname + ':9090' });
+
+    ros.on('connection', function () {
+      statusEl.textContent = 'Conectado a rosbridge';
+      statusEl.className = 'connected';
+    });
+    ros.on('error', function () {
+      statusEl.textContent = 'Error de conexion';
+      statusEl.className = '';
+    });
+    ros.on('close', function () {
+      statusEl.textContent = 'Desconectado de rosbridge';
+      statusEl.className = '';
+      setTimeout(function () { ros.connect('ws://' + location.hostname + ':9090'); }, 3000);
+    });
+
+    // Thresholds for color coding (ppm)
+    var thresholds = {
+      mq4:   { warn: 1000, danger: 5000 },
+      mq7:   { warn: 50,   danger: 200 },
+      mq135: { warn: 200,  danger: 500 }
+    };
+
+    function applyColor(el, value, sensor) {
+      var t = thresholds[sensor];
+      if (!t) return;
+      el.className = 'value';
+      if (value >= t.danger) el.classList.add('danger');
+      else if (value >= t.warn) el.classList.add('warn');
+    }
+
+    function subscribeFloat(topic, elId, sensor) {
+      var sub = new ROSLIB.Topic({
+        ros: ros,
+        name: topic,
+        messageType: 'std_msgs/Float32'
+      });
+      sub.subscribe(function (msg) {
+        var el = document.getElementById(elId);
+        var v = parseFloat(msg.data).toFixed(2);
+        el.textContent = v;
+        applyColor(el, msg.data, sensor);
+      });
+    }
+
+    subscribeFloat('/gas/mq4',   'val-mq4',   'mq4');
+    subscribeFloat('/gas/mq7',   'val-mq7',   'mq7');
+    subscribeFloat('/gas/mq135', 'val-mq135', 'mq135');
+
+    // Status topic (String)
+    var statusTopic = new ROSLIB.Topic({
+      ros: ros,
+      name: '/gas/status',
+      messageType: 'std_msgs/String'
+    });
+    statusTopic.subscribe(function (msg) {
+      document.getElementById('val-status').textContent = msg.data;
+    });
+  </script>
+</body>
+</html>
